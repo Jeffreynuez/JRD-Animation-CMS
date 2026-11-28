@@ -155,6 +155,24 @@
     "fr/shop.json",
     "fr/swapper.json"
    ]
+  },
+  {
+   "id": "shredandbuild",
+   "label": "Shred & Build",
+   "repo": "Jeffreynuez/Shred-and-Build",
+   "branch": "main",
+   "liveUrl": "https://shred-and-build.vercel.app",
+   "group": "",
+   "schema": "_schema.json",
+   "files": [
+    "pages.json",
+    "coaching.json",
+    "faqs.json",
+    "contact.json",
+    "terms.json",
+    "privacy.json",
+    "theme.json"
+   ]
   }
  ]
 }
