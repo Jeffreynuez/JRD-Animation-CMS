@@ -7,7 +7,8 @@ Read this before touching anything. It records where the last session left off
 
 Multi-site git-backed CMS for Jeffrey's client-site business (sold via Fiverr
 gigs). `admin.html` is the entire front end; `api/*.js` are Vercel serverless
-functions; GitHub repos are the database; Cloudinary is media storage. There is
+functions; GitHub repos are the database; media is stored in the shared Vercel
+Blob store `jrd-cms-media` (since December 2026; Cloudinary before). There is
 deliberately **no build step and zero npm dependencies** — keep it that way.
 Auth (scrypt/JWT/TOTP) is hand-rolled on Node `crypto`; email is Brevo via
 REST; the 2FA QR encoder is embedded in `admin.html` as its own `<script>`.
@@ -132,8 +133,13 @@ Editor (admin.html):
   timers, panels, drawer). `ensureFile` shares one request per file.
 - postMessage is accepted only from the editor frame, and paths containing
   `__proto__`, `constructor` or `prototype` are refused.
-- Drawer thumbnails are 320px Cloudinary renditions (video: first frame), not
-  the original uploads. The short form `CDN:<public_id>` means an image upload.
+- Drawer thumbnails are 320px versions, not the original uploads: Vercel's
+  resizer on this project (`/_vercel/image`, `images` in vercel.json) for Blob
+  files, the site's own copy for older `CDN:` values (index from
+  `sign-upload.js ?media=1`, built from the site's `data/media.json`), and a
+  Cloudinary rendition only for a value no site copy covers. The short form
+  `CDN:<public_id>` means an image upload (or a video, when the site renders
+  it as one).
 - Google Identity Services loads only for people who see the sign-in form.
 - Schema `kind:'lines'` blocks and lists of plain strings are supported.
 
@@ -376,11 +382,22 @@ Salee (saleestarbuck.com); Proguild moved to https://proguildfm.com on
 - 2FA: TOTP secrets must never leave the page or hit third-party services
   (that's why the QR is generated locally). `hotp()` is verified against the
   RFC-4226 test vectors — if you touch it, re-verify.
-- Uploads: Cloudinary free-plan hard caps are 10MB image / 100MB video —
-  the client-side pre-check in `uploadToCloudinary` mirrors them. Images get a
-  signed incoming transformation `c_limit,w_2600,h_2600` from
-  `api/sign-upload.js`; the signature covers it, so client and server must
-  agree on the string.
+- Uploads (since 2026-12-04) go to the shared public Vercel Blob store
+  `jrd-cms-media` (store_RA5cH0uPOjQt8Dbh, host
+  `ra5ch0upojqt8dbh.public.blob.vercel-storage.com`), folder `<siteId>/`.
+  `uploadMedia()` shrinks photos in the browser (2600px, WebP; SVG and GIF
+  as they are; HEIC refused with a message), asks `sign-upload` (POST
+  `mode:'blob'`) for a client token with the path, type and size pinned
+  (15 min), then PUTs straight to `https://vercel.com/api/blob/`. Both halves
+  are hand-written copies of `@vercel/blob` 2.9.0 (`generateClientToken...`
+  and the client `put()`); they were compared byte for byte against the
+  package. If Vercel changes the Blob API version, update both
+  (`BLOB_API_VERSION` in sign-upload.js, `apiVersion` in the reply). The old
+  Cloudinary signing answers 409 "reload" to stale tabs
+  (`CLOUDINARY_UPLOADS=1` turns it back on). Crop cuts a new file in the
+  browser and uploads it; the sites resize Blob files with `/_vercel/image`,
+  which each managed site allows under `images` in its vercel.json. A new
+  managed site needs that block too, or its CMS pictures load full size.
 - **A headers-only change to a client site does not reach browsers that already
   cached it.** Changing `vercel.json` headers (frame-ancestors, CSP, anything)
   ships byte-identical HTML, so the ETag does not change; browsers revalidate,

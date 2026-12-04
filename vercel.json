@@ -1,6 +1,14 @@
 {
   "cleanUrls": true,
   "trailingSlash": false,
+  "images": {
+    "sizes": [160, 320, 640],
+    "remotePatterns": [
+      { "protocol": "https", "hostname": "ra5ch0upojqt8dbh.public.blob.vercel-storage.com" }
+    ],
+    "formats": ["image/webp"],
+    "minimumCacheTTL": 2678400
+  },
   "crons": [
     { "path": "/api/drafts?cron=1", "schedule": "0 13 * * *" }
   ]

@@ -224,7 +224,10 @@ header .msg.ok{color:#6ee7b7}header .msg.err{color:#fca5a5}
 @media (max-width:560px){.htop .grow{display:none}.hrest{margin-left:auto}}
 .libgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;overflow:auto;max-height:60vh;min-width:min(760px,84vw);padding:2px}
 .libcell{position:relative;border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;background:#1f2937;aspect-ratio:1;padding:0}
-.libcell img{width:100%;height:100%;object-fit:cover;display:block}
+.libcell img,.libcell video{width:100%;height:100%;object-fit:cover;display:block}
+.libtabs{display:flex;gap:6px;margin-bottom:10px}
+.libtabs button{padding:6px 12px;border:1px solid var(--line);background:#fff;border-radius:999px;cursor:pointer;font:500 12px system-ui;color:var(--mut)}
+.libtabs button.on{background:var(--cyan);border-color:var(--cyan);color:#fff}
 .libcell:hover{outline:2px solid var(--cyan)}
 .libcell .sz{position:absolute;left:0;right:0;bottom:0;background:#0f172ab3;color:#e2e8f0;font:500 10px system-ui;padding:2px 6px;text-align:left}
 .focalstage{position:relative;max-width:80vw;max-height:68vh;overflow:hidden;align-self:center;line-height:0;background:#1f2937;cursor:crosshair;user-select:none}
@@ -589,12 +592,60 @@ function fromView(fd,el){switch(fd.type){
  case T.BOOL:return el.checked;case T.NUM:return Number(el.value)||0;default:return el.value;}}
 
 /* ============ previews + upload ============ */
-const isVid=u=>/\.(mp4|webm|mov)(\?|$)/i.test(u||'')||/video\/upload/.test(u||'');
-/* Drawer thumbs are 52x36 and previews 70px tall, so ask Cloudinary for a
-   320px rendition (a still frame for videos) instead of the original upload,
-   which is up to 4.9MB per photo and 47MB per video in the current sites.
-   Crops and other stored transforms stay in front of the resize. */
+const isVid=u=>/\.(mp4|webm|mov)(\?|#|$)/i.test(u||'')||/video\/upload/.test(u||'');
+/* a file in the shared Blob store (every upload since December 2026) */
+const isBlobUrl=u=>/^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\//i.test(String(u||'').trim());
+/* ---- older CDN: values, shown from the live site ----
+   Each site now serves its own copies of its old Cloudinary pictures
+   (data/media.json, written by its npm run media). The editor loads that
+   index for the open site (/api/sign-upload?media=1) and takes thumbnails,
+   the page preview and the focal picker from those copies, so browsing the
+   editor costs the Cloudinary account nothing. A value with no copy falls
+   back to Cloudinary, as before. */
+let MEDIA={site:'',base:'',idx:null};
+async function loadMediaIdx(s){
+ try{
+  const r=await api('/api/sign-upload?media=1&site='+encodeURIComponent(s.id));
+  if(r.status===200&&r.json&&r.json.index)return{site:s.id,base:String(s.liveUrl||'').replace(/\/+$/,''),idx:r.json.index};
+ }catch(e){}
+ return{site:s.id,base:'',idx:null};
+}
+const RESHAPE=/^(c_(crop|fill|pad|thumb|lfill|fill_pad)|ar_|g_)/;
+/* want 'thumb': the smallest copy at least 300px wide; 'full': the largest
+   copy that is not cut to a shape (crop, fill, pad) beyond the value's own */
+function localOf(v,want){
+ if(!MEDIA.idx||!MEDIA.base||!curSite||MEDIA.site!==curSite.id)return null;
+ const o=cloudParts(v);if(!o||o.rtype==='raw')return null;
+ const cm=(o.cdnForm?CDNP:o.head).match(/res\.cloudinary\.com\/([^/]+)\//);if(!cm)return null;
+ const id=o.id.replace(/\.[a-z0-9]{2,4}$/i,'');
+ /* the short form CDN:<id> reads as an image, but a site may render it as a video (GC Windsor's hero films) */
+ const list=MEDIA.idx[cm[1]+'/'+o.rtype+'/'+id]||(o.rtype==='image'?MEDIA.idx[cm[1]+'/video/'+id]:null);
+ if(!list||!list.length)return null;
+ const own=o.transforms.join('/');   /* a stored crop stays in front of the site's own sizing */
+ const rest=e=>own?e[0].slice(own.length+1):e[0];
+ let c=list.filter(e=>own?(e[0]===own||e[0].indexOf(own+'/')===0):!e[0].split('/').some(g=>/^c_crop/.test(g)));
+ if(!c.length)return null;
+ const plain=c.filter(e=>!rest(e).split(/[,/]/).some(x=>RESHAPE.test(x)));
+ const W=e=>e[1]||1e9;   /* no width: the full-size copy */
+ if(want==='full'){
+  const pool=plain.length?plain:c;
+  return MEDIA.base+pool.reduce((a,e)=>W(e)>W(a)?e:a)[2];
+ }
+ const big=c.filter(e=>W(e)>=300);
+ const pick=big.length?big.reduce((a,e)=>W(e)<W(a)?e:a):c.reduce((a,e)=>W(e)>W(a)?e:a);
+ return MEDIA.base+pick[2];
+}
+/* what to show for a stored value: a Blob or other https file as it is, an
+   older CDN: value from the site's own copy when it has one */
+const viewUrl=v=>{const s=stripFp(String(v||'').trim());if(!s)return s;if(isBlobUrl(s))return s;return localOf(s,'full')||cdn(s);};
+/* Drawer thumbs are 52x36 and previews 70px tall, so they load a 320px
+   version: Vercel's resizer (on this CMS) for Blob files, the site's own copy
+   for older values, a Cloudinary rendition (a still frame for videos) for
+   anything not copied yet. Crops and other stored transforms stay in front. */
 function thumbUrl(v){
+ const s=stripFp(String(v||'').trim());
+ if(isBlobUrl(s))return (isVid(s)||/\.(svg|gif)$/i.test(s))?null:'/_vercel/image?url='+encodeURIComponent(s)+'&w=320&q=75';
+ const loc=localOf(s,'thumb');if(loc)return loc;
  const o=cloudParts(v);
  if(!o||o.rtype==='raw')return null;
  const vid=o.rtype==='video';
@@ -604,11 +655,13 @@ function thumbUrl(v){
 function previewEl(u){
  if(!u)return null;
  const t=thumbUrl(u);
- const url=t||cdn(String(u).trim());
- const el=(!t&&isVid(url))?document.createElement('video'):document.createElement('img');
+ const url=t||viewUrl(u);
+ /* a Cloudinary video thumb is a still (.jpg); a video file shows its first frame */
+ const asVid=t?/\.(mp4|webm|mov)(\?|#|$)/i.test(t):isVid(url);
+ const el=asVid?document.createElement('video'):document.createElement('img');
  if(el.tagName==='VIDEO'){el.muted=true;el.preload='metadata';el.playsInline=true;}   /* no autoplaying thumbnails */
  else{el.loading='lazy';el.decoding='async';}   /* collapsed cards load nothing until opened */
- el.src=url;
+ el.src=asVid&&!/#/.test(url)?url+'#t=0.1':url;
  el.onerror=()=>el.remove();
  return el;
 }
@@ -617,48 +670,105 @@ function renderPrev(box,val,multi){
  const urls=multi?String(val||'').split('\n'):[val];
  urls.map(u=>u&&String(u).trim()).filter(Boolean).slice(0,12).forEach(u=>{const p=previewEl(u);if(p)box.appendChild(p);});
 }
-/* A signature covers {folder, timestamp, transformation} and Cloudinary accepts
-   it for an hour, so reuse one per site + cloud + folder + kind for 30 minutes:
-   a 20-file drop needs one /api/sign-upload call, not 20. The server reads the
-   cloud and folder from the site's own schema, so only the site id is sent. */
-const SIGS={};
-const sigKey=kind=>(curSite?curSite.id:'')+'|'+SITE_CLOUD+'|'+SITE_FOLDER+'|'+kind;
-async function signFor(kind){
- const k=sigKey(kind),hit=SIGS[k];
- if(hit&&Date.now()-hit.t<30*60000)return hit.s;
- const s=await api('/api/sign-upload',{method:'POST',body:JSON.stringify({site:curSite&&curSite.id,kind})});
- if(s.status!==200)throw new Error(s.json.error||'sign failed');
- SIGS[k]={t:Date.now(),s};
- return s;
+/* ============ uploads (Vercel Blob, since December 2026) ============
+   New pictures and videos go to the shared public Blob store jrd-cms-media,
+   in this site's own folder (<siteId>/<yyyy>/<mm>/). Photos are shrunk here
+   first, to 2600px on the long edge, as WebP (what Cloudinary's incoming
+   c_limit,w_2600,h_2600 used to do), so a 12MB phone photo goes up as about
+   1MB. /api/sign-upload gives a token for that one file (path, type and size
+   pinned, 15 minutes) and the file goes straight to the Blob API, never
+   through a function. The value saved is the file's https URL; the sites
+   hand it to Vercel's image resizer. Older CDN: values keep working.
+   The request is the one @vercel/blob's client put() makes (same headers,
+   XHR for progress, as it does in browsers); written out because this repo
+   has no npm dependencies. */
+const BLOB_API='https://vercel.com/api/blob';
+const MAX_SIDE=2600,IMG_IN_MB=50,VID_MB=100;
+const MIME={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',svg:'image/svg+xml',avif:'image/avif',heic:'image/heic',heif:'image/heif',mp4:'video/mp4',webm:'video/webm',mov:'video/quicktime'};
+const mimeOf=f=>{const t=String(f.type||'').toLowerCase();if(t)return t;const m=String(f.name||'').match(/\.([a-z0-9]+)$/i);return (m&&MIME[m[1].toLowerCase()])||'';};   /* Windows leaves some types blank (.mov) */
+const isVidFile=f=>/^video\//.test(mimeOf(f));
+async function shrinkImage(file){
+ const t=mimeOf(file);
+ if(t==='image/svg+xml'||t==='image/gif')return file;   /* drawings and animations go up as they are */
+ let bmp;
+ try{bmp=await createImageBitmap(file,{imageOrientation:'from-image'});}
+ catch(e){
+  if(/hei[cf]/.test(t))throw new Error('iPhone HEIC photos can’t be read here. Export it as JPEG and try again.');
+  throw new Error('Could not read that image.');
+ }
+ const w=bmp.width,h=bmp.height,sc=Math.min(1,MAX_SIDE/Math.max(w,h));
+ /* already a web-sized photo: keep it as it is (this also keeps a small animated WebP moving) */
+ if(sc===1&&/^image\/(webp|jpeg|avif)$/.test(t)&&file.size<=1.5*1048576){if(bmp.close)bmp.close();return file;}
+ const W=Math.max(1,Math.round(w*sc)),H=Math.max(1,Math.round(h*sc));
+ const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+ const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';cx.drawImage(bmp,0,0,W,H);if(bmp.close)bmp.close();
+ let out=await new Promise(r=>cv.toBlob(r,'image/webp',0.86));
+ if(!out||out.type!=='image/webp')out=await new Promise(r=>cv.toBlob(r,t==='image/png'?'image/png':'image/jpeg',0.86));   /* Safari before 17 cannot write WebP */
+ if(!out)throw new Error('Could not prepare that image.');
+ if(sc===1&&out.size>=file.size&&/^image\/(webp|jpeg|png|avif)$/.test(t))return file;   /* the original was already smaller */
+ const ext={'image/webp':'webp','image/jpeg':'jpg','image/png':'png'}[out.type]||'webp';
+ return new File([out],String(file.name||'image').replace(/\.[^.]*$/,'')+'.'+ext,{type:out.type});
 }
-async function uploadToCloudinary(file,onmsg){
- /* guard rails: Cloudinary free plan hard caps (10MB image / 100MB video).
-    Oversized files fail AFTER a long upload, so refuse them up front. */
- const isv=/^video\//.test(file.type||'')||/\.(mp4|webm|mov)$/i.test(file.name||'');
- const maxMB=isv?100:10;
- if(file.size>maxMB*1024*1024)
-  throw new Error((file.size/1048576).toFixed(1)+'MB, the limit is '+maxMB+'MB for '+(isv?'video':'images')+'. Resize or re-export it and try again.');
- onmsg('Signing…');
- const kind=isv?'video':'image';
- const s=await signFor(kind);
- const fd=new FormData();
- fd.append('file',file);fd.append('api_key',s.json.apiKey);
- fd.append('timestamp',s.json.timestamp);fd.append('signature',s.json.signature);
- if(s.json.folder)fd.append('folder',s.json.folder);
- if(s.json.transformation)fd.append('transformation',s.json.transformation);
- onmsg('Uploading…');
- const r=await fetch('https://api.cloudinary.com/v1_1/'+s.json.cloudName+'/auto/upload',{method:'POST',body:fd});
- const j=await r.json();
- if(j.error){delete SIGS[sigKey(kind)];throw new Error(j.error.message||'upload failed');}   /* re-sign next time */
- return 'CDN:'+j.resource_type+'/upload/v'+j.version+'/'+j.public_id+(j.resource_type==='raw'?'':'.'+j.format);
+/* one PUT to the Blob API with the client token; retried on a network error,
+   a 5xx or a 429, never on a 4xx (a bad token stays bad) */
+function blobPut(sig,body,onprog){
+ const store=String(sig.token).split('_')[3]||'';
+ const reqId=store+':'+Date.now()+':'+Math.random().toString(16).slice(2);
+ const once=attempt=>new Promise((resolve,reject)=>{
+  const x=new XMLHttpRequest();
+  x.open('PUT',BLOB_API+'/?'+new URLSearchParams({pathname:sig.pathname}).toString());
+  x.setRequestHeader('x-api-blob-request-id',reqId);
+  x.setRequestHeader('x-vercel-blob-store-id',store);
+  x.setRequestHeader('x-api-blob-request-attempt',String(attempt));
+  x.setRequestHeader('x-api-version',String(sig.apiVersion||'13'));
+  x.setRequestHeader('authorization','Bearer '+sig.token);
+  x.setRequestHeader('x-vercel-blob-access','public');
+  x.setRequestHeader('x-content-type',sig.contentType);
+  x.setRequestHeader('x-content-length',String(body.size));
+  if(onprog&&x.upload)x.upload.onprogress=e=>{if(e.lengthComputable)onprog(Math.min(99,Math.round(e.loaded/e.total*100)));};
+  x.onload=()=>{
+   let j={};try{j=JSON.parse(x.responseText||'{}');}catch(e){}
+   if(x.status>=200&&x.status<300&&j.url)return resolve(j);
+   const msg=(j.error&&j.error.message)||'';
+   const retry=x.status===429||x.status>=500;
+   const human=msg==='Token expired'?'The upload took too long. Try again.'
+    :/file length cannot be greater/.test(msg)?'That file is too large.'
+    :/contentType/.test(msg)&&/not allowed/.test(msg)?'That file type cannot be uploaded.'
+    :(msg||('upload failed ('+x.status+')'));
+   const err=new Error(human);err.retry=retry;reject(err);
+  };
+  x.onerror=()=>{const err=new Error('Network error during upload.');err.retry=true;reject(err);};
+  x.send(body);
+ });
+ return (async()=>{
+  for(let a=0;;a++){
+   try{return await once(a);}
+   catch(e){if(!e.retry||a>=2)throw e;await new Promise(r=>setTimeout(r,800*(a+1)));}
+  }
+ })();
+}
+/* file -> stored value (the https URL of the uploaded copy) */
+async function uploadMedia(file,onmsg,opts){
+ onmsg=onmsg||(()=>{});opts=opts||{};
+ const mb=b=>(b/1048576).toFixed(1)+'MB';
+ const isv=isVidFile(file);
+ if(isv&&file.size>VID_MB*1048576)throw new Error(mb(file.size)+', the limit is '+VID_MB+'MB for video. Export it at 1080p (or compress it) and try again.');
+ if(!isv&&file.size>IMG_IN_MB*1048576)throw new Error(mb(file.size)+', the limit is '+IMG_IN_MB+'MB for photos. Re-export it smaller and try again.');
+ let up=file;
+ if(!isv&&!opts.ready){onmsg('Preparing…');up=await shrinkImage(file);}
+ onmsg('Starting…');
+ const s=await api('/api/sign-upload',{method:'POST',body:JSON.stringify({site:curSite&&curSite.id,mode:'blob',name:up.name||file.name||'file',type:mimeOf(up),size:up.size})});
+ if(s.status!==200)throw new Error(s.json.error||'Could not start the upload.');
+ const j=await blobPut(s.json,up,p=>onmsg('Uploading '+p+'%'));
+ return j.url;
 }
 function makeUploadBtn(onUrl){
  if(!canDo('canUpload')){const w0=document.createElement('span');w0.style.display='none';w0.appendChild(document.createElement('button'));return w0;}
  const b=document.createElement('button');b.type='button';b.className='upbtn';b.textContent='⬆ Upload';
- const inp=document.createElement('input');inp.type='file';inp.style.display='none';inp.accept='image/*,video/*';
+ const inp=document.createElement('input');inp.type='file';inp.style.display='none';inp.accept='image/*,video/*,.heic,.mov';
  b.onclick=()=>inp.click();
  inp.onchange=async()=>{if(!inp.files[0])return;
-  try{b.disabled=true;const url=await uploadToCloudinary(inp.files[0],t=>{b.textContent=t.slice(0,16);});
+  try{b.disabled=true;const url=await uploadMedia(inp.files[0],t=>{b.textContent=t.slice(0,16);});
    onUrl(url);b.textContent='✓ Done';setTimeout(()=>{b.textContent='⬆ Upload';b.disabled=false;},1400);
   }catch(e){b.textContent='✗ '+String(e.message).slice(0,20);b.disabled=false;}};
  ['dragover','dragleave','drop'].forEach(ev=>b.addEventListener(ev,e=>{e.preventDefault();b.classList.toggle('drag',ev==='dragover');}));
@@ -674,7 +784,7 @@ async function uploadFilesSeq(fileList,onEach,onStatus){
  let done=0;
  for(const f of list){
   onStatus('Uploading '+(done+1)+'/'+list.length+'\u2026');
-  try{const url=await uploadToCloudinary(f,()=>{});onEach(url,f);done++;}
+  try{const url=await uploadMedia(f,t=>{if(/%$/.test(t))onStatus('Uploading '+(done+1)+'/'+list.length+' ('+t.replace(/^\D+/,'')+')\u2026');});onEach(url,f);done++;}
   catch(e){onStatus('\u2717 '+String(e.message).slice(0,40));await new Promise(r=>setTimeout(r,1600));}
  }
  onStatus(done?('\u2713 '+done+(done>1?' files uploaded':' file uploaded')):'');
@@ -682,7 +792,14 @@ async function uploadFilesSeq(fileList,onEach,onStatus){
 }
 const hasFiles=e=>{const t=e.dataTransfer&&e.dataTransfer.types;return !!t&&[].indexOf.call(t,'Files')>=0;};
 
-/* ============ image crop (Cloudinary c_crop) ============ */
+/* ============ image crop ============
+   Since December 2026 a crop is cut here: the chosen area is drawn to a
+   canvas, saved as WebP and uploaded like any other picture, so the page
+   loads a plain file instead of a Cloudinary transform. Re-cropping starts
+   again from the full picture, and "Reset crop" puts it back; both remember
+   the original for this session (Undo and History work any time). A value
+   that still carries an old Cloudinary c_crop resets to its uncropped
+   original, as before. cloudParts/cloudBuild still read those older values. */
 function cloudParts(v){
  let str=normCdn(stripFp(v));if(!str)return null;
  let m=str.match(/^CDN:(image|video|raw)\/upload\/(.*)$/),cdnForm=false,head='',rtype='',rest='';
@@ -707,26 +824,59 @@ function cloudBuild(o,transforms){
  const segs=[...t,...(ver?[ver]:[]),o.id];
  return (o.cdnForm?('CDN:'+o.rtype+'/upload/'):(o.head+o.rtype+'/upload/'))+segs.join('/');
 }
+const CROP_SRC={};   /* cropped file URL -> the value it was cut from */
 function makeCropBtn(getVal,setVal){
  const b=document.createElement('button');b.type='button';b.className='upbtn';b.textContent='✂ Crop';
+ const label=t=>{b.textContent=t;};
  b.onclick=()=>{
-  const o=cloudParts(getVal());
-  if(!o){alert('Crop works on an uploaded Cloudinary image. Upload one first.');return;}
-  if(o.rtype!=='image'){alert('Crop is available for images only.');return;}
-  const origVal=cloudBuild(o,[]),origUrl=cdn(origVal),probe=new Image();
-  probe.onload=()=>openCropModal(origUrl,probe.naturalWidth,probe.naturalHeight,
-    (x,y,wd,ht)=>setVal(cloudBuild(o,['c_crop,x_'+x+',y_'+y+',w_'+wd+',h_'+ht])),
-    ()=>setVal(origVal));
+  if(!canDo('canUpload')){alert('Cropping saves a new picture, and uploads are not enabled for your account.');return;}
+  const cur=String(getVal()||'').trim();
+  if(!cur){alert('Upload or pick an image first, then crop it.');return;}
+  const prior=CROP_SRC[stripFp(cur)]||null;   /* re-cropping starts from the full picture */
+  const base=prior||cur;
+  const o=cloudParts(base);
+  if(o&&o.rtype!=='image'||!o&&isVid(stripFp(base))){alert('Crop is available for images only.');return;}
+  if(!o&&!/^https?:\/\//.test(stripFp(base))){alert('Crop works on an uploaded image. Upload one first.');return;}
+  const srcVal=o?cloudBuild(o,[]):stripFp(base);
+  const orig=prior||(o&&o.transforms.length?srcVal:cur);   /* what "Reset crop" puts back */
+  const canReset=!!prior||!!(o&&o.transforms.length);
+  const url=o?cdn(srcVal):srcVal;
+  const probe=new Image();probe.crossOrigin='anonymous';
+  probe.onload=()=>openCropModal(url,probe.naturalWidth,probe.naturalHeight,
+    (x,y,wd,ht)=>{
+     b.disabled=true;label('Cropping…');
+     cropUpload(probe,x,y,wd,ht,String(srcVal).split('/').pop(),t=>label(t.slice(0,16)))
+      .then(nu=>{CROP_SRC[nu]=orig;setVal(nu);label('✓ Cropped');})
+      .catch(e=>{alert('Could not crop: '+e.message);label('✂ Crop');})
+      .finally(()=>setTimeout(()=>{b.disabled=false;label('✂ Crop');},1400));
+    },
+    canReset?()=>setVal(orig):null);
   probe.onerror=()=>alert('Could not load the image for cropping.');
-  probe.src=origUrl;
+  probe.src=url;
  };
  return b;
+}
+/* the chosen area as a new WebP (2600px at most), uploaded to this site's folder */
+async function cropUpload(img,x,y,w,h,srcName,onmsg){
+ const sc=Math.min(1,MAX_SIDE/Math.max(w,h));
+ const W=Math.max(1,Math.round(w*sc)),H=Math.max(1,Math.round(h*sc));
+ const cv=document.createElement('canvas');cv.width=W;cv.height=H;
+ const cx=cv.getContext('2d');cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';
+ cx.drawImage(img,x,y,w,h,0,0,W,H);
+ let out;
+ try{out=await new Promise(r=>cv.toBlob(r,'image/webp',0.88));}
+ catch(e){throw new Error('this picture’s host does not allow editing it here. Download it and upload it instead.');}
+ if(!out||out.type!=='image/webp')out=await new Promise(r=>cv.toBlob(r,'image/jpeg',0.88));
+ if(!out)throw new Error('the picture could not be prepared.');
+ const stem=String(srcName||'image').replace(/[?#].*$/,'').replace(/\.[a-z0-9]{2,4}$/i,'').replace(/-[A-Za-z0-9]{20,}$/,'')||'image';
+ const file=new File([out],stem+'-crop.'+(out.type==='image/webp'?'webp':'jpg'),{type:out.type});
+ return uploadMedia(file,onmsg,{ready:true});
 }
 function openCropModal(url,nW,nH,onApply,onReset){
  const ov=document.createElement('div');ov.className='cropov';
  const panel=document.createElement('div');panel.className='croppanel';
  const stage=document.createElement('div');stage.className='cropstage';
- const img=document.createElement('img');img.className='cropimg';img.draggable=false;img.src=url;
+ const img=document.createElement('img');img.className='cropimg';img.draggable=false;img.crossOrigin='anonymous';img.src=url;
  const box=document.createElement('div');box.className='cropbox';
  ['nw','ne','sw','se'].forEach(h=>{const hd=document.createElement('div');hd.className='crh crh-'+h;hd.dataset.h=h;box.appendChild(hd);});
  stage.appendChild(img);stage.appendChild(box);
@@ -752,45 +902,67 @@ function openCropModal(url,nW,nH,onApply,onReset){
  function up(){drag=null;}
  document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up);
  function close(){document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up);ov.remove();}
- bar.appendChild(mk('Reset crop',()=>{onReset();close();}));
+ if(onReset)bar.appendChild(mk('Reset crop',()=>{onReset();close();}));
  bar.appendChild(mk('Cancel',close));
  bar.appendChild(mk('Apply crop',()=>{const sc=nW/dW;onApply(Math.round(st.l*sc),Math.round(st.t*sc),Math.round(st.w*sc),Math.round(st.h*sc));close();},'primary'));
  ov.addEventListener('mousedown',e=>{if(e.target===ov)close();});
 }
 
-/* ============ media library (reuse what's already uploaded) ============ */
+/* ============ media library (reuse what's already uploaded) ============
+   Two tabs: Uploads (this site's folder in the Blob store, newest first) and
+   Older (what the site uploaded to Cloudinary before December 2026, read
+   through the Cloudinary Admin API; thumbnails come from the site's own
+   copies where it has them). */
 async function openMediaLibrary(onPick,opts={}){
  const ov=document.createElement('div');ov.className='cropov';
  const panel=document.createElement('div');panel.className='croppanel';
+ const tabs=document.createElement('div');tabs.className='libtabs';
  const grid=document.createElement('div');grid.className='libgrid';
  const bar=document.createElement('div');bar.className='cropbar';
  const info=document.createElement('div');info.className='grow';info.textContent='Loading your media…';
  const more=document.createElement('button');more.textContent='Load more';more.style.display='none';
  const done=document.createElement('button');done.textContent=opts.multi?'Done':'Cancel';done.className=opts.multi?'primary':'';
  bar.appendChild(info);bar.appendChild(more);bar.appendChild(done);
- panel.appendChild(grid);panel.appendChild(bar);ov.appendChild(panel);document.body.appendChild(ov);
+ panel.appendChild(tabs);panel.appendChild(grid);panel.appendChild(bar);ov.appendChild(panel);document.body.appendChild(ov);
  const close=()=>ov.remove();
  done.onclick=close;ov.addEventListener('mousedown',e=>{if(e.target===ov)close();});
- let cursor=null,total=0;
+ let src='blob',cursor=null,total=0,gen=0;
+ [['blob','Uploads'],['cloudinary','Older (before Dec 2026)']].forEach(([k,l])=>{
+  const t=document.createElement('button');t.type='button';t.textContent=l;t.dataset.k=k;
+  t.onclick=()=>{if(src===k)return;src=k;start();};
+  tabs.appendChild(t);
+ });
  async function page(){
+  const my=gen;
   more.style.display='none';
   let r;
-  try{r=await api('/api/sign-upload?list=1&site='+encodeURIComponent(curSite.id)+(cursor?'&cursor='+encodeURIComponent(cursor):''));}
-  catch(e){info.textContent='Could not load the library (network error).';more.style.display=cursor?'':'none';return;}
+  try{r=await api('/api/sign-upload?list=1&site='+encodeURIComponent(curSite.id)+(src==='blob'?'&src=blob':'')+(cursor?'&cursor='+encodeURIComponent(cursor):''));}
+  catch(e){if(my!==gen)return;info.textContent='Could not load the library (network error).';more.style.display=cursor?'':'none';return;}
+  if(my!==gen)return;   /* the other tab was opened meanwhile */
   if(r.status!==200){info.textContent=r.json.error||'Could not load the library.';return;}
   (r.json.items||[]).forEach(it=>{
-   const c=document.createElement('button');c.type='button';c.className='libcell';c.title=it.id;
-   const im=document.createElement('img');im.loading='lazy';im.src=it.thumb;im.onerror=()=>c.remove();c.appendChild(im);
-   const sz=document.createElement('span');sz.className='sz';sz.textContent=(it.w&&it.h?it.w+'×'+it.h:'')+(it.bytes?' · '+(it.bytes/1048576).toFixed(1)+'MB':'');c.appendChild(sz);
+   const c=document.createElement('button');c.type='button';c.className='libcell';c.title=it.id||'';
+   let im;
+   if(it.kind==='video'){im=document.createElement('video');im.muted=true;im.preload='metadata';im.playsInline=true;im.src=it.value+'#t=0.1';}
+   else{im=document.createElement('img');im.loading='lazy';im.src=(src==='blob'?null:localOf(it.value,'thumb'))||it.thumb;}
+   im.onerror=()=>c.remove();c.appendChild(im);
+   const sz=document.createElement('span');sz.className='sz';sz.textContent=[(it.w&&it.h?it.w+'×'+it.h:''),(it.bytes?(it.bytes/1048576).toFixed(1)+'MB':''),(it.kind==='video'?'video':'')].filter(Boolean).join(' · ');c.appendChild(sz);
    c.onclick=()=>{onPick(it.value,it);if(opts.multi){c.style.outline='2px solid #16a34a';info.textContent='Added ✓ Keep picking, or press Done.';}else close();};
    grid.appendChild(c);total++;
   });
   cursor=r.json.cursor;
-  info.textContent=total?(total+' images in this site\u2019s media'+(opts.multi?'. Click to add.':'. Click to use.')):(r.json.note||'No uploads yet. Anything you upload appears here for reuse.');
+  const what=src==='blob'?(total===1?' upload':' uploads'):(total===1?' older picture':' older pictures');
+  info.textContent=total?(total+what+(opts.multi?'. Click to add.':'. Click to use.'))
+   :(src==='blob'?'No uploads yet. Anything you upload appears here for reuse.':(r.json.note||'Nothing older for this site.'));
   more.style.display=cursor?'':'none';
  }
- more.onclick=page;
- try{await page();}catch(e){info.textContent='Could not load the library.';}
+ function start(){
+  gen++;cursor=null;total=0;grid.innerHTML='';info.textContent='Loading your media…';
+  [].forEach.call(tabs.children,t=>t.classList.toggle('on',t.dataset.k===src));
+  page().catch(()=>{info.textContent='Could not load the library.';});
+ }
+ more.onclick=()=>page().catch(()=>{info.textContent='Could not load the library.';});
+ start();
 }
 function makeLibraryBtn(onUrl){
  const b=document.createElement('button');b.type='button';b.className='upbtn';b.textContent='▤ Library';b.title='Pick from images already uploaded to this site';
@@ -805,7 +977,7 @@ function makeFocalBtn(getVal,setVal){
   const raw=String(getVal()||'').trim();
   const o=cloudParts(raw);
   if(!raw||(!o&&!/^https?:/.test(raw))){alert('Set an image first, then pick its focal point.');return;}
-  const url=cdn(raw);
+  const url=viewUrl(raw);
   const cur=fpOf(raw);
   const ov=document.createElement('div');ov.className='cropov';
   const panel=document.createElement('div');panel.className='croppanel';
@@ -1184,9 +1356,9 @@ function repaintPreview(){
  return sent;
 }
 const vItemRemove=(fn,arrPath,idx)=>{if(vframe().contentWindow)vframe().contentWindow.postMessage({jrd:'item-remove',file:fn,arr:arrPath,idx:idx},'*');};
-const vMediaApply=(edit,val)=>{if(vframe().contentWindow&&val)vframe().contentWindow.postMessage({jrd:'media-apply',edit,url:cdn(String(val).trim()),focal:fpOf(val)},'*');};
-const vItemMedia=(fn,arrPath,idx,val)=>{if(vframe().contentWindow&&val)vframe().contentWindow.postMessage({jrd:'item-media',file:fn,arr:arrPath,idx:idx,url:cdn(String(val).trim()),focal:fpOf(val)},'*');};
-const vItemAdd=(fn,arrPath,val,item)=>{if(vframe().contentWindow&&val)vframe().contentWindow.postMessage({jrd:'item-add',file:fn,arr:arrPath,url:cdn(String(val).trim()),focal:fpOf(val),item:item?JSON.parse(JSON.stringify(item)):null},'*');};
+const vMediaApply=(edit,val)=>{if(vframe().contentWindow&&val)vframe().contentWindow.postMessage({jrd:'media-apply',edit,url:viewUrl(val),focal:fpOf(val)},'*');};
+const vItemMedia=(fn,arrPath,idx,val)=>{if(vframe().contentWindow&&val)vframe().contentWindow.postMessage({jrd:'item-media',file:fn,arr:arrPath,idx:idx,url:viewUrl(val),focal:fpOf(val)},'*');};
+const vItemAdd=(fn,arrPath,val,item)=>{if(vframe().contentWindow&&val)vframe().contentWindow.postMessage({jrd:'item-add',file:fn,arr:arrPath,url:viewUrl(val),focal:fpOf(val),item:item?JSON.parse(JSON.stringify(item)):null},'*');};
 const vItemField=(fn,arrPath,idx,k2,val)=>{if(vframe().contentWindow)vframe().contentWindow.postMessage({jrd:'item-field',file:fn,arr:arrPath,idx:idx,key:k2,value:val},'*');};
 /* Cache-buster for every framed client site. Two reasons it has to be in the URL:
    1. A site whose vercel.json headers change (say frame-ancestors) ships identical
@@ -2643,6 +2815,7 @@ async function selectSite(s){
   /* The schema loads BEFORE anything switches. Until it has, curSite and the
      cached files still belong to the previous site, so a failure changes
      nothing and a save in flight can never be sent under the new site's id. */
+  const mediaP=loadMediaIdx(s);   /* in parallel: thumbnails of older values from the site's own copies */
   let r;
   try{r=await api('/api/load?file='+encodeURIComponent(s.schema||'_schema.json')+'&site='+encodeURIComponent(s.id));}
   catch(e){r={status:0,json:{error:'network error'}};}
@@ -2656,8 +2829,12 @@ async function selectSite(s){
    pickErr('Could not open '+s.label+': '+why+'.'+(outage?'':' Check that the CMS GitHub token can read '+(s.repo||'its repo')+', then try again.'));
    return;
   }
+  /* usually here already; a slow one is picked up when it lands */
+  const mi=await Promise.race([mediaP,new Promise(ok=>setTimeout(()=>ok(null),1500))]);
   resetSiteState();
   curSite=s;sessionStorage.setItem('jrd-admin-site',s.id);markSeen(s.id);
+  MEDIA=mi||{site:s.id,base:'',idx:null};
+  if(!mi)mediaP.then(m=>{if(curSite===s&&m.idx)MEDIA=m;});
   /* the preview cards are live copies of every client site; drop them once the
      picker closes instead of keeping them running under the editor all session */
   if(thumbObs){thumbObs.disconnect();thumbObs=null;}$('sitelist').innerHTML='';pickErr('');
