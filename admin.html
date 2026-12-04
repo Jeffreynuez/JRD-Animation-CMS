@@ -614,7 +614,7 @@ const RESHAPE=/^(c_(crop|fill|pad|thumb|lfill|fill_pad)|ar_|g_)/;
 /* want 'thumb': the smallest copy at least 300px wide; 'full': the largest
    copy that is not cut to a shape (crop, fill, pad) beyond the value's own */
 function localOf(v,want){
- if(!MEDIA.idx||!MEDIA.base||!curSite||MEDIA.site!==curSite.id)return null;
+ if(!MEDIA.idx||!curSite||MEDIA.site!==curSite.id)return null;
  const o=cloudParts(v);if(!o||o.rtype==='raw')return null;
  const cm=(o.cdnForm?CDNP:o.head).match(/res\.cloudinary\.com\/([^/]+)\//);if(!cm)return null;
  const id=o.id.replace(/\.[a-z0-9]{2,4}$/i,'');
@@ -627,13 +627,14 @@ function localOf(v,want){
  if(!c.length)return null;
  const plain=c.filter(e=>!rest(e).split(/[,/]/).some(x=>RESHAPE.test(x)));
  const W=e=>e[1]||1e9;   /* no width: the full-size copy */
+ const at=p=>/^https:/.test(p)?p:(MEDIA.base?MEDIA.base+p:null);   /* a site whose copies live in its own Blob store (Emmanuel) lists full URLs */
  if(want==='full'){
   const pool=plain.length?plain:c;
-  return MEDIA.base+pool.reduce((a,e)=>W(e)>W(a)?e:a)[2];
+  return at(pool.reduce((a,e)=>W(e)>W(a)?e:a)[2]);
  }
  const big=c.filter(e=>W(e)>=300);
  const pick=big.length?big.reduce((a,e)=>W(e)<W(a)?e:a):c.reduce((a,e)=>W(e)>W(a)?e:a);
- return MEDIA.base+pick[2];
+ return at(pick[2]);
 }
 /* what to show for a stored value: a Blob or other https file as it is, an
    older CDN: value from the site's own copy when it has one */
