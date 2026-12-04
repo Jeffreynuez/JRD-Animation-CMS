@@ -31,11 +31,16 @@ encoder so secrets never leave the browser.
   Content drawer, drag-and-drop image upload (drop on a list to add, on an item
   to replace), new items insert at the top, live preview sync for deletes,
   publish countdown with auto preview reload.
-- **Media** — per-site Cloudinary routing, signed uploads, pre-flight size
-  caps (10MB image / 100MB video), images stored web-lean via a signed
-  incoming transformation (`c_limit,w_2600,h_2600`), a media library for
-  reusing anything already uploaded, crop tool, and a focal-point picker so
-  the important part of a photo stays centered in every crop.
+- **Media**: since December 2026 uploads go to the shared Vercel Blob store
+  `jrd-cms-media`, one folder per site (`<siteId>/<yyyy>/<mm>/`). Photos are
+  shrunk in the browser to 2600px WebP before upload, the server hands out a
+  one-file token (path, type and size pinned) and the file goes straight to
+  Blob; the data files get its https URL and each site resizes it with
+  Vercel's `/_vercel/image`. Caps: 50MB photo in, 100MB video. A media library
+  (Uploads, plus Older for what is still on Cloudinary), a crop tool (cuts a
+  new file), and a focal-point picker so the important part of a photo stays
+  centered in every crop. Thumbnails of older `CDN:` values come from each
+  site's own copies (its `data/media.json`), not from Cloudinary.
 - **Working like a real editor** — Save (kept as a draft, restored next
   visit) is separate from Publish (live); autosave every 30s; undo/redo
   (Ctrl+Z / Ctrl+Y); per-section version history with one-click restore;
@@ -64,7 +69,7 @@ api/
   load.js           GET a site's data/<file>.json   (site access enforced)
   save.js           PUT a site's data/<file>.json   (section/file + publish
                     rights enforced; non-publishers write a draft instead)
-  sign-upload.js    Signs Cloudinary uploads        (upload right enforced)
+  sign-upload.js    Blob upload tokens, media library, local-copy index (upload right enforced)
   sites.js          Site registry                   (writes are admin-only)
   drafts.js         Draft queue: list / approve / reject
 data/
@@ -83,9 +88,11 @@ vercel.json         cleanUrls so /admin serves admin.html; /api/* are functions
 | `USERS_REPO`             | **PRIVATE** repo holding `data/users.json` + `drafts/` (e.g. `Jeffreynuez/JRD-CMS-users`). Private is mandatory — it stores password hashes and 2FA secrets. |
 | `JWT_SECRET`             | Long random string signing sessions/invites. Rotating it signs everyone out. |
 | `ADMIN_PASSWORD`         | Legacy shared key (still accepted as owner during migration; retire later). |
-| `CLOUDINARY_API_KEY`     | Cloudinary key for signed uploads.                             |
+| `BLOB_READ_WRITE_TOKEN`  | Added by Vercel when the `jrd-cms-media` Blob store was connected to this project. Signs the one-file upload tokens and lists the library. **Never commit or print it.** |
+| `CLOUDINARY_API_KEY`     | Cloudinary key, now only for the media library's Older tab.    |
 | `CLOUDINARY_API_SECRET`  | Cloudinary secret. **Never commit this.**                      |
-| `CLOUDINARY_CLOUDS`      | Comma allow-list of cloud names sites may upload to.           |
+| `CLOUDINARY_CLOUDS`      | Comma allow-list of cloud names sites may list.                |
+| `CLOUDINARY_UPLOADS`     | *(optional)* `1` turns the old Cloudinary signing back on for editor tabs opened before the Blob change. Leave unset. |
 | `BREVO_API_KEY`          | *(optional)* Enables invite/reset emails. Without it, links are copied to the clipboard for manual sharing. |
 | `MAIL_FROM_EMAIL`        | *(optional)* A **verified Brevo sender**. Avoid bare gmail addresses (deliverability). |
 | `MAIL_FROM_NAME`         | *(optional)* Email display name + 2FA issuer label. Default "JRD Site Editor". |
