@@ -104,9 +104,22 @@ The CMS has real user accounts — don't hand out a shared password.
 
 ## Media
 
-Cloudinary routing is per-site, so each client's uploads land in their own folder. Set that up when
-you register the site rather than after — moving assets later means rewriting every `CDN:` path in
-`data/*.json`.
+Since December 2026 the CMS uploads to the shared Vercel Blob store `jrd-cms-media`, in a folder
+named after the site id, and saves the file's full https URL
+(`https://ra5ch0upojqt8dbh.public.blob.vercel-storage.com/<siteId>/...`) in `data/*.json`. Photos
+arrive shrunk to 2600px WebP. Nothing to set up in the CMS; the new site needs three things:
+
+- An `images` block in its `vercel.json`, so the build can resize those pictures with Vercel's
+  `/_vercel/image`. Copy it from any managed site (sizes 64 to 2560, `remotePatterns` for that
+  host only, `formats: ["image/webp"]`).
+- A build that sends those URLs through the resizer and strips a `#fp=x,y` focal suffix. Copy the
+  `blobPass` section at the end of `scripts/media-map.js` in the Proguild or Salee repo (it runs
+  over every built page), or `blobImg()` in GC Windsor's `scripts/build.js`.
+- If the site sends a Content-Security-Policy, that host in `img-src` and `media-src` (see Inca's
+  `vercel.json`).
+
+`cloudName` and `mediaFolder` in `_schema.json` now only matter for the media library's Older
+tab, which lists what the site put on Cloudinary before December 2026.
 
 ## Notes
 
