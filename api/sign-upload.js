@@ -266,16 +266,31 @@ async function mediaIndex(req, res) {
   catch (e) { return res.status(502).json({ error: 'could not read data/media.json' }); }
   if (r.status === 404) return res.status(200).json({ index: {} });
   if (r.status !== 200 || !r.json || typeof r.json !== 'object') return res.status(502).json({ error: 'could not read data/media.json (' + r.status + ')' });
+  let cloud = 'dlgc3fj6w';
+  try { cloud = cloudOf(await A.siteSchema(ctx.site)); } catch (e) { /* the client cloud */ }
   res.setHeader('Cache-Control', 'private, max-age=60');
-  res.status(200).json({ index: foldMedia(r.json) });
+  res.status(200).json({ index: foldMedia(r.json, cloud) });
 }
 const TX_SEG = /^[a-z]{1,3}_[^/]*$/;
-function foldMedia(map) {
+const BLOB_BASE = /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/$/;
+/* Two shapes: the small sites' flat map (Cloudinary URL -> /assets/media/...
+   path on the site), and Emmanuel's ({ base: his Blob store, files: {
+   "<image|video>/<transforms>/<public id>": path under base } }), whose
+   copies are full https URLs. */
+function foldMedia(map, cloud) {
   const out = {};
+  if (map && map.files && typeof map.files === 'object' && BLOB_BASE.test(String(map.base || ''))) {
+    const flat = {};
+    Object.keys(map.files).forEach(k => {
+      const m = k.match(/^(image|video)\/(.+)$/);
+      if (m && typeof map.files[k] === 'string') flat['https://res.cloudinary.com/' + (cloud || 'dlgc3fj6w') + '/' + m[1] + '/upload/' + m[2]] = map.base + map.files[k];
+    });
+    map = flat;
+  }
   Object.keys(map).forEach(u => {
     const p = map[u];
     const m = String(u).match(/^https:\/\/res\.cloudinary\.com\/([^/]+)\/(image|video)\/upload\/(.+)$/);
-    if (!m || typeof p !== 'string' || !/^\/[\w./-]+$/.test(p)) return;
+    if (!m || typeof p !== 'string' || !(/^\/[\w./-]+$/.test(p) || /^https:\/\/[a-z0-9]+\.public\.blob\.vercel-storage\.com\/[\w./@-]+$/.test(p))) return;
     const segs = m[3].split('/'), tx = [];
     while (segs.length > 1 && segs[0].split(',').every(c => TX_SEG.test(c))) tx.push(segs.shift());
     if (/^v\d+$/.test(segs[0])) segs.shift();

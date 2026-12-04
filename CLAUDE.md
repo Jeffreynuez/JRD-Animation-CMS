@@ -136,7 +136,9 @@ Editor (admin.html):
 - Drawer thumbnails are 320px versions, not the original uploads: Vercel's
   resizer on this project (`/_vercel/image`, `images` in vercel.json) for Blob
   files, the site's own copy for older `CDN:` values (index from
-  `sign-upload.js ?media=1`, built from the site's `data/media.json`), and a
+  `sign-upload.js ?media=1`, built from the site's `data/media.json`: the
+  small sites' flat map of Cloudinary URL to `/assets/media/...`, or
+  Emmanuel's `{ base: <his Blob store>, files: {...} }`), and a
   Cloudinary rendition only for a value no site copy covers. The short form
   `CDN:<public_id>` means an image upload (or a video, when the site renders
   it as one).
