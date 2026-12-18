@@ -121,6 +121,24 @@ arrive shrunk to 2600px WebP. Nothing to set up in the CMS; the new site needs t
 `cloudName` and `mediaFolder` in `_schema.json` now only matter for the media library's Older
 tab, which lists what the site put on Cloudinary before December 2026.
 
+## Online booking (JRD Booking)
+
+Any managed site can take bookings through JRD Booking, switched on and worded in the CMS. Three
+files from the JRD-Booking repo's `kit/` folder do it (its `kit/README.md` has the full steps):
+
+- `kit/booking.js` goes in the site as `scripts/booking.js`, unchanged. Its `build.js` calls it for
+  the widget script in every page's `<head>`, the header button (the site's own link, in the site's
+  own button style, which opens the booking panel) and the booking section on one page.
+- `kit/booking.json` goes in as `data/booking.json`: the switch, where booking shows, and its words
+  in English and Spanish. It starts switched off.
+- `kit/schema-section.json` is the "Online booking" section to add to `data/_schema.json`.
+
+Two things outside the repo: the business must exist in JRD Booking with the site's addresses in its
+allowed websites (JRD's More, Brand and websites), and if the registry entry lists **Editable
+files**, `booking.json` must be in that list or the CMS cannot save the section. Services, hours,
+prices and bookings never go in the site's data; the owner edits them in the JRD Booking app.
+jrdanimation.com was the first site switched on (18 December 2026, JRD Animation's free call).
+
 ## Notes
 
 - The CMS only works on the **deployed** URL. Opening `admin.html` from `file://` makes login fail.
