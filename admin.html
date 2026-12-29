@@ -498,6 +498,10 @@ let SITE_FOLDER='';// this site's Cloudinary folder  (from _schema.json mediaFol
    page; without them only text updates live. */
 let BRIDGE=new Set();
 const itemsLive=()=>BRIDGE.has('item-field')&&BRIDGE.has('item-media');
+/* list-sync: the page can redraw a whole list from the editor's copy, so an
+   entry can be added, moved or deleted from the side panel (listControls) and
+   shows on the page at once. Sites that do not list it are untouched. */
+const listsLive=()=>BRIDGE.has('list-sync');
 const tplStr=(s,item)=>String(s).replace(/\{(\w+)\}/g,(_,k)=>(item[k]==null?'':item[k]));
 function compileSchema(json){
  VPAGES=Array.isArray(json.pages)?json.pages:[];
@@ -1201,7 +1205,7 @@ function renderBlocks(){
    if(!Array.isArray(at(fileState.content,b.path,()=>[]))){noData();return;}
    const par=getParent(fileState.content,b.path);
    const card=document.createElement('div');card.className='card objcard';
-   card.appendChild(renderField(f(par.key,'One per line',T.LINES,{hint:b.hint}),par.obj,markDirty));
+   card.appendChild(renderField(f(par.key,'One per line',T.LINES,{hint:b.hint}),par.obj,markDirty,{onChange:()=>vListSync(bf,b.path)}));
    blk.appendChild(card);
   } else {
    const arr=at(fileState.content,b.path,()=>[]);
@@ -1232,7 +1236,8 @@ function renderBlocks(){
    const snapArr=()=>itemsLive()?JSON.parse(JSON.stringify(arr)):null;
    const moved=bef=>{
     markDirty();draw();
-    if(bef){try{histDiffApply(bf,bef,arr,b.path);}catch(e){}setMsg('Moved. Publish to put the new order live.','ok');}
+    if(listsLive()){vListSync(bf,b.path);setMsg('Moved. Publish to put the new order live.','ok');}
+    else if(bef){try{histDiffApply(bf,bef,arr,b.path);}catch(e){}setMsg('Moved. Publish to put the new order live.','ok');}
     else setMsg('Moved. The new order shows on the page after you Publish.');
    };
    const draw=()=>{
@@ -1255,9 +1260,9 @@ function renderBlocks(){
      const mk=(txt,fn,cls)=>{const x=document.createElement('button');x.textContent=txt;if(cls)x.className=cls;x.onclick=e=>{e.stopPropagation();fn();};btns.appendChild(x);};
      mk('↑',()=>{if(idx>0){const bef=snapArr();[arr[idx-1],arr[idx]]=[arr[idx],arr[idx-1]];moved(bef);}});
      mk('↓',()=>{if(idx<arr.length-1){const bef=snapArr();[arr[idx+1],arr[idx]]=[arr[idx],arr[idx+1]];moved(bef);}});
-     mk('Duplicate',()=>{arr.splice(idx+1,0,JSON.parse(JSON.stringify(arr[idx])));markDirty();draw();
-      setMsg('Duplicated. The copy shows on the page after you Publish.');});
-     if(canDo('canDelete'))mk('Delete',()=>{if(confirm('Delete "'+t+'"?')){arr.splice(idx,1);vItemRemove(bf,b.path,idx);markDirty();draw();}},'danger');
+     mk('Duplicate',()=>{arr.splice(idx+1,0,JSON.parse(JSON.stringify(arr[idx])));markDirty();draw();vListSync(bf,b.path);
+      setMsg(listsLive()?'Duplicated. Publish to make the copy live.':'Duplicated. The copy shows on the page after you Publish.');});
+     if(canDo('canDelete'))mk('Delete',()=>{if(confirm('Delete "'+t+'"?')){arr.splice(idx,1);vItemRemove(bf,b.path,idx);vListSync(bf,b.path);markDirty();draw();}},'danger');
      headEl.appendChild(btns);
      headEl.onclick=e=>{if(e.target.tagName==='BUTTON')return;card.classList.toggle('open');};
      headEl.addEventListener('dragstart',e=>{dragFrom=idx;card.style.opacity='.4';try{e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',String(idx));}catch(_){}});
@@ -1275,7 +1280,7 @@ function renderBlocks(){
      card.appendChild(headEl);card.appendChild(body);listEl.appendChild(card);
     });
    };
-   add.onclick=()=>{arr.unshift(blank());openIdx=0;markDirty();draw();const fc=listEl.firstElementChild;if(fc&&fc.scrollIntoView)fc.scrollIntoView({behavior:'smooth',block:'center'});};
+   add.onclick=()=>{arr.unshift(blank());openIdx=0;markDirty();draw();vListSync(bf,b.path);const fc=listEl.firstElementChild;if(fc&&fc.scrollIntoView)fc.scrollIntoView({behavior:'smooth',block:'center'});};
    search.addEventListener('input',draw);
    draw();
    if(mediaKey){
@@ -1331,8 +1336,10 @@ function repaintPreview(){
  (SECTIONS||[]).forEach(s=>{(s.blocks||[]).forEach(b=>{
   const fn=b.file||s.file;
   const st=fn&&files[fn];
-  if(!st||fn==='theme.json'||viaDiff.has(fn))return;
+  if(!st||fn==='theme.json')return;
   if(!st.dirty&&!st.draft)return;
+  if(listsLive()&&(b.kind==='arr'||b.kind==='lines')){if(vListSync(fn,b.path))sent++;return;}
+  if(viaDiff.has(fn))return;
   if(b.kind==='obj'){
    const obj=b.path?resolve(st.content,b.path):st.content;
    if(!obj)return;
@@ -1355,6 +1362,16 @@ function repaintPreview(){
   vframe().contentWindow.postMessage({jrd:'styleapply',edit:k,color:v.color||'',align:v.align||''},'*');
  });
  return sent;
+}
+/* Redraw one list on the page from the editor's copy (bridge "list-sync"). It
+   always carries the whole list, so it is safe to send twice and nothing has
+   to track which operation got the page where it is. `select` marks an entry. */
+function vListSync(fn,arrPath,select){
+ if(!listsLive()||!vframe().contentWindow||!files[fn])return false;
+ let arr;try{arr=resolve(files[fn].content,arrPath);}catch(e){return false;}
+ if(!Array.isArray(arr))return false;
+ vframe().contentWindow.postMessage({jrd:'list-sync',file:fn,arr:arrPath,items:deepCopy(arr),select:typeof select==='number'?select:null},'*');
+ return true;
 }
 const vItemRemove=(fn,arrPath,idx)=>{if(vframe().contentWindow)vframe().contentWindow.postMessage({jrd:'item-remove',file:fn,arr:arrPath,idx:idx},'*');};
 const vMediaApply=(edit,val)=>{if(vframe().contentWindow&&val)vframe().contentWindow.postMessage({jrd:'media-apply',edit,url:viewUrl(val),focal:fpOf(val)},'*');};
@@ -1427,6 +1444,66 @@ function styleControls(editKey){
  wrap.appendChild(arow);paintC();paintA();
  return wrap;
 }
+/* ---- add, move or delete a list entry right where it was clicked ----
+   listAt: the schema list a clicked path belongs to ("plans.3", "steps.1.title"),
+   longest list path first. Only lists the schema offers, in a section this
+   account may see, so the panel never allows more than Manage content does. */
+function listAt(fn,p){
+ let hit=null;
+ SECTIONS.forEach(s=>{
+  if(s.group||!sectionVisible(s))return;
+  (s.blocks||[]).forEach(b=>{
+   if((b.kind!=='arr'&&b.kind!=='lines')||!b.path||(b.file||s.file)!==fn||String(p).indexOf(b.path+'.')!==0)return;
+   const m=String(p).slice(b.path.length+1).match(/^(\d+)(\.|$)/);
+   if(m&&(!hit||b.path.length>hit.path.length))hit={fn,path:b.path,idx:+m[1],title:b.bt,sid:s.id};
+  });
+ });
+ return hit;
+}
+function openDrawerAt(id){$('drawer').classList.add('open');$('scrim').classList.add('show');closeSel();openSection(id);}
+function listControls(hit){
+ const st=files[hit.fn],arr=st&&resolve(st.content,hit.path);
+ if(!Array.isArray(arr)||hit.idx>=arr.length)return null;
+ const isObj=arr[hit.idx]!==null&&typeof arr[hit.idx]==='object';
+ const wrap=document.createElement('div');wrap.id='listctl';wrap.style.cssText='margin-top:16px;border-top:.5px solid var(--line);padding-top:12px';
+ const h=document.createElement('div');h.style.cssText='font-family:JetBrains Mono,monospace;font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--cyan);margin:0 0 4px';h.textContent=hit.title;wrap.appendChild(h);
+ const pos=document.createElement('div');pos.className='msg';pos.style.margin='0 0 9px';pos.textContent='Entry '+(hit.idx+1)+' of '+arr.length+' in this list';wrap.appendChild(pos);
+ /* every change: a clean undo step, the page redrawn, the panel on the entry */
+ const done=async(at,msg)=>{
+  st.dirty=true;renderSidebar();
+  vListSync(hit.fn,hit.path,at==null?undefined:at);
+  if(at==null)closeSel();
+  else{
+   await showSelection(isObj?{item:hit.fn+'#'+hit.path+'#'+at}:{edit:hit.fn+'#'+hit.path+'.'+at});
+   if(msg.focus){const el=$('selbody').querySelector('input[type=text],textarea');if(el){el.focus();if(el.select)el.select();}}
+  }
+  setMsg(msg.t,'ok');
+ };
+ const mk=(id,t,title,fn,css)=>{const x=document.createElement('button');x.type='button';x.dataset.list=id;x.textContent=t;x.title=title;
+  x.style.cssText='font:600 12px system-ui;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink);cursor:pointer;'+(css||'');x.onclick=fn;return x;};
+ wrap.appendChild(mk('add','+ Add another','Add a new entry after this one',()=>{
+  histPush();
+  /* a line of text starts empty; a card starts as a copy, so its photo, icon
+     and link are already in place and only the words need changing */
+  arr.splice(hit.idx+1,0,isObj?deepCopy(arr[hit.idx]):'');
+  done(hit.idx+1,{focus:true,t:isObj?'Added a copy. Change its words, then Publish.':'Added. Type the new entry in the panel, then Publish.'});
+ },'display:block;width:100%;background:var(--cyan);border-color:var(--cyan);color:#fff;margin-bottom:7px'));
+ const row=document.createElement('div');row.style.cssText='display:flex;gap:7px';wrap.appendChild(row);
+ const move=to=>()=>{histPush();arr.splice(to,0,arr.splice(hit.idx,1)[0]);done(to,{t:'Moved. Publish to put the new order live.'});};
+ const up=mk('up','\u2191 Earlier','Move this entry earlier in the list',move(hit.idx-1),'flex:1');
+ const dn=mk('down','\u2193 Later','Move this entry later in the list',move(hit.idx+1),'flex:1');
+ [[up,hit.idx===0],[dn,hit.idx===arr.length-1]].forEach(([x,off])=>{if(off){x.disabled=true;x.style.opacity='.4';x.style.cursor='default';}row.appendChild(x);});
+ if(canDo('canDelete'))row.appendChild(mk('del','Delete','Take this entry out of the list',()=>{
+  const it=arr[hit.idx],t=isObj?(it.title||it.label||it.name||'this entry'):(it||'this entry');
+  if(!confirm('Delete "'+String(t).slice(0,60)+'"?'))return;
+  histPush();arr.splice(hit.idx,1);
+  done(null,{t:'Deleted. Undo brings it back. Publish to make it live.'});
+ },'flex:1;color:#b91c1c'));
+ const all=document.createElement('button');all.type='button';all.dataset.list='all';all.textContent='Open the whole list';
+ all.style.cssText='margin-top:9px;padding:0;border:none;background:none;color:#475569;font:500 12px system-ui;text-decoration:underline;cursor:pointer';
+ all.onclick=()=>openDrawerAt(hit.sid);wrap.appendChild(all);
+ return wrap;
+}
 /* Each click on the page starts a new panel; an older one still waiting for its
    file must not append its fields to the newer panel. closeSel()/site changes bump it too. */
 let SELGEN=0;
@@ -1452,6 +1529,7 @@ async function showSelection(d){
     if(typeof val==='string')vApply(fn+'#'+arrPath+'.'+idx+'.'+fdef.k,val);
     vItemField(fn,arrPath,idx,fdef.k,val);   /* tile size, captions etc. update live */
    }})));
+   const lh=listsLive()&&listAt(fn,arrPath+'.'+idx),lc=lh&&listControls(lh);if(lc)body.appendChild(lc);
    const note=document.createElement('p');note.className='msg';note.style.marginTop='10px';note.textContent='Text, image and layout changes preview live. Save keeps them in the editor; Publish makes them live (about a 1 minute rebuild).';body.appendChild(note);
   } else if(d.edit&&d.media){
    /* a stamped IMAGE (data-edit-media) — show a media field, not a text editor */
@@ -1482,6 +1560,7 @@ async function showSelection(d){
     if(!files['styles.json']){files['styles.json']={content:{},sha:null,dirty:false};histFold('styles.json');}
     body.appendChild(styleControls(d.edit));
    }
+   const lh=listsLive()&&listAt(fn,p),lc=lh&&listControls(lh);if(lc){body.appendChild(lc);$('seltitle').textContent=lh.title+' \u00b7 '+(lh.idx+1);}
    const tip=document.createElement('p');tip.className='msg';tip.textContent='Tip: you can also type directly on the page.';body.appendChild(tip);
   }
   $('selpanel').classList.add('open');
@@ -1667,7 +1746,13 @@ function pushDiff(fn,before,after){
  try{
   if(fn==='styles.json'){styleDiffApply(before,after);return false;}
   if(fn==='theme.json'){postTheme();return false;}
-  return histDiffApply(fn,before,after,'');
+  /* lists first, so the text below lands on entries that are already in place */
+  if(listsLive())SECTIONS.forEach(s=>(s.blocks||[]).forEach(b=>{
+   if((b.kind!=='arr'&&b.kind!=='lines')||(b.file||s.file)!==fn)return;
+   if(JSON.stringify(resolve(before,b.path)||null)!==JSON.stringify(resolve(after,b.path)||null))vListSync(fn,b.path);
+  }));
+  const structural=histDiffApply(fn,before,after,'');
+  return structural&&!listsLive();
  }catch(e){return false;}
 }
 function histRestore(dir){
@@ -2382,7 +2467,7 @@ function initApp(){
     or duplicate in the drawer shifts indexes the page's data-edit stamps still
     hold, and typing on a stale stamp would write into the wrong item. */
  const closeDrawer=()=>{$('drawer').classList.remove('open');$('scrim').classList.remove('show');repaintPreview();};
- $('drawerBtn').onclick=()=>{if($('drawer').classList.contains('open')){closeDrawer();return;}$('drawer').classList.add('open');$('scrim').classList.add('show');openSection(curId);};
+ $('drawerBtn').onclick=()=>{if($('drawer').classList.contains('open')){closeDrawer();return;}$('drawer').classList.add('open');$('scrim').classList.add('show');if(listsLive())closeSel();openSection(curId);};   /* the panel holds an entry number the drawer may change */
  $('scrim').onclick=closeDrawer;
  $('reloadBtn').onclick=loadFrame;
  $('viewLive').onclick=()=>{const base=siteBase();if(!base){setMsg('This site has no live URL yet.','err');return;}window.open(base+'/'+pagePath(),'_blank','noopener');};

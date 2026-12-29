@@ -13,8 +13,9 @@ deliberately **no build step and zero npm dependencies** — keep it that way.
 Auth (scrypt/JWT/TOTP) is hand-rolled on Node `crypto`; email is Brevo via
 REST; the 2FA QR encoder is embedded in `admin.html` as its own `<script>`.
 
-Deep architectural memory lives in Pinecone (index `claude-memory`, namespace
-`webflow`, records prefixed `jrdcms-`). Search it at session start.
+History and lessons live in JRD's memory (topic `cms`). Search it from the
+studio folder with `node _tools/memory/memory.mjs search "a full question"`.
+The old index `claude-memory` is the archive; never save JRD records there.
 
 ## Status (2026-08-04)
 
@@ -235,6 +236,29 @@ Live list changes in Manage content (2026-09-30):
 - Publish carries an amber dot while any file is edited or saved but not
   live; a saved draft is not live until Publish.
 
+List buttons in the side panel (2026-12-29, first site Inca):
+- Clicking an entry of a list on the page (an insurer, a step, a card, a menu
+  link) shows Add another, Earlier, Later, Delete and Open the whole list under
+  its fields. Before this, a client could only change the words of entries that
+  already existed; adding one meant finding it in Manage content.
+- It is opt-in per site: `_schema.json` must list `"list-sync"` in `bridge`
+  (`listsLive()`), and the site's main.js must handle that message. Without it
+  nothing changes: no buttons, the same messages, and list-sync is never sent.
+- `list-sync` carries the WHOLE list (`{file, arr, items, select}`), so it can
+  be sent twice and nothing tracks which operation came before. `vListSync()`
+  sends it after every panel or drawer change to a list, on repaint (a saved
+  draft, a page switch) and on undo, redo and History restore, always BEFORE
+  the text messages so those land on entries that are already in place.
+- The page keeps each entry as it was published and matches items to those
+  copies by their words, so a card's photo and icon travel with it. Reference:
+  `listSync` in Inca's assets/js/main.js.
+- `listAt()` offers the buttons only for lists the schema has as an `arr` or
+  `lines` block, in a section the account may see; Delete needs `canDelete`.
+- A new line of text starts empty; a new card starts as a copy of the one
+  clicked, so its photo, icon and link are valid from the start. The site's
+  build must skip entries with no words (`each()` in Inca's build.js) and keep
+  every stamp on the entry's index in the data file.
+
 View live and the preview use the registry `liveUrl`. After a DNS cutover,
 change it to the real domain (Edit site in the picker). Done 2026-09-30 for
 GC Windsor (www.gcwindsor.com), the JRD Portfolio (www.jrdelanuez.com) and
@@ -312,7 +336,7 @@ Salee (saleestarbuck.com); Proguild moved to https://proguildfm.com on
   (Inca, JRD Online Portfolio, GC Windsor, Salee Starbuck, Proguild):
   page to editor `ready` (on load), `select`, `text` (typing on the page),
   `deselect`, `mapstate`; editor to page `apply` (+ `force`), `theme`,
-  `styleapply`, `item-*`, `media-apply`. Unknown messages are ignored, so a
+  `styleapply`, `item-*`, `media-apply`, `list-sync`. Unknown messages are ignored, so a
   site with a simpler bridge is safe to send everything to.
 - **`apply` has a guard, and `force` is how you override it.** The guard skips
   the element the caret is genuinely in, so an incoming update never fights a

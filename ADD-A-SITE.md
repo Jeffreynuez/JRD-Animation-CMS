@@ -53,6 +53,11 @@ collection item roots, and `assets/js/main.js` must contain the `?edit=1`-gated 
 this repo as the reference. The content-manager drawer works from `_schema.json` alone even without
 the stamping — so a site can ship editable and gain click-to-edit later.
 
+To let the client **add, move and delete list entries right on the page** (an insurer, a step, a
+card), copy `listSync` and its helpers from the Inca repo's `assets/js/main.js`, make the build skip
+entries without words (`each()` in Inca's `scripts/build.js`), and add `"list-sync"` to a `bridge`
+list in `_schema.json`. Without it, lists can still be changed under Manage content.
+
 ## Steps to add a site
 
 1. **Create the project.** Fastest start: copy this repo's `data/_schema.json` and
